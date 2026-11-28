@@ -25,5 +25,10 @@ docker compose exec -T app pytest -q
 | `GET /api/plan.csv` | 导出全量去向 |
 | `POST /api/releases` | 提交 `budget`、`document`、`expected_version`、`operator` 签发 |
 | `GET /api/releases/{version}` | 固定版本的完整计划 |
+| `GET /api/day/baseline` | 模型预计清运量、车辆分配与早晚两班预览 |
+| `GET /api/day/progress` | 进度台账与当前生效排期版本回读 |
+| `POST /api/day/receipts` | 现场进度回传，按 `receipt_id` 幂等去重 |
+| `POST /api/day/replan` | 按真实余量重算并裁决重排，失败保留上一版 |
+| `GET /api/day/schedules/{generation}` | 固定版本排期（含被拒绝候选）回读 |
 
 [数据与模型约定](docs/SPEC.md) · [模块与边界](docs/DEPTH.md) · [运行和签发](docs/OPERATIONS.md) · [样例数据](sample_data/README.md)。

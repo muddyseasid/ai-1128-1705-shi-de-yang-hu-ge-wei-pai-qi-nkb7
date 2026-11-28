@@ -10,6 +10,7 @@ from .wetland_book.contracts import PublishError, StalePlan
 from .wetland_book.export import export_harvest_round_csv
 from .wetland_book.service import compare_ranger_book_entries, active_reed_plots, summarize_ranger_book, ranger_book_history, sign_harvest_round, read_ranger_book
 from .wetland_book.storage import RangerBook
+from .day_dispatch import DispatchLedger, ProgressReceipt, ReceiptError, ReplanError
 from .settings import DEFAULT_BUDGET, TITLE
 from .workflow import HarvestRoundDesk
 
@@ -26,9 +27,24 @@ class PublishRequest(BaseModel):
     operator: str = Field(min_length=1, max_length=40)
 
 
-def create_app(harvest_round_desk=None, ranger_book=None):
+class DayReceiptRequest(BaseModel):
+    receipt_id: str = Field(min_length=1, max_length=64)
+    key: str = Field(min_length=1, max_length=32)
+    reported_at: str = Field(min_length=16, max_length=40)
+    cleared_tonnes: float = Field(ge=0)
+    started: bool = False
+    operator: str = Field(min_length=1, max_length=40)
+
+
+class DayReplanRequest(BaseModel):
+    budget: StrictInt = Field(default=DEFAULT_BUDGET, ge=0, le=150)
+    allow_signed_demotion: bool = False
+
+
+def create_app(harvest_round_desk=None, ranger_book=None, dispatch_ledger=None):
     harvest_round_desk = harvest_round_desk if harvest_round_desk is not None else HarvestRoundDesk()
     ranger_book = ranger_book if ranger_book is not None else RangerBook(Path(os.environ.get('APP_STATE', '.state')) / 'registrar.sqlite3')
+    dispatch_ledger = dispatch_ledger if dispatch_ledger is not None else DispatchLedger(Path(os.environ.get('APP_STATE', '.state')) / 'dispatch.sqlite3')
     app = FastAPI(title=TITLE, version='1.0.0', description='样例训练、业务裁决与签发登记')
 
 
@@ -185,5 +201,42 @@ def create_app(harvest_round_desk=None, ranger_book=None):
             raise HTTPException(409, str(exc)) from exc
         except PublishError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    # ---- 当天进度回传与早晚班重排 ----
+
+    @app.get('/api/day/baseline')
+    def day_baseline(budget: int = Query(DEFAULT_BUDGET, ge=0, le=150)):
+        return harvest_round_desk.day_baseline(budget)
+
+    @app.get('/api/day/progress')
+    def day_progress():
+        return harvest_round_desk.day_progress(dispatch_ledger)
+
+    @app.post('/api/day/receipts')
+    def day_receipt(request: DayReceiptRequest):
+        receipt = ProgressReceipt(request.receipt_id.strip(), request.key.strip(), request.reported_at,
+                                  request.cleared_tonnes, request.started, request.operator.strip())
+        try:
+            return harvest_round_desk.accept_day_receipt(dispatch_ledger, receipt)
+        except ReceiptError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post('/api/day/replan')
+    def day_replan(request: DayReplanRequest):
+        try:
+            return harvest_round_desk.day_replan(dispatch_ledger, request.budget,
+                                                 allow_signed_demotion=request.allow_signed_demotion)
+        except ReplanError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get('/api/day/schedules/{generation}')
+    def day_schedule(generation: int):
+        record = dispatch_ledger.read_schedule(generation)
+        if record is None:
+            raise HTTPException(404, '未找到该排期版本')
+        import json as _json
+        return {'generation': record['generation'], 'applied': bool(record['applied']),
+                'reason': record['reason'], 'created_at': record['created_at'],
+                'plan': _json.loads(record['body'])}
 
     return app

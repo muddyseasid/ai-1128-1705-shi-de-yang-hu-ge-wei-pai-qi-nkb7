@@ -14,6 +14,7 @@
 | M6 | 工位和容量分派 | harvest_slots | `src/waterlot/harvest_slots/service.py` `src/waterlot/harvest_slots/contracts.py` | `tests/test_harvest_slots.py` |
 | M7 | 渠道会计和历史效果回放 | haul_balance | `src/waterlot/haul_balance/service.py` `src/waterlot/haul_balance/contracts.py` | `tests/test_haul_balance.py` |
 | M8 | 签发事务、重试与归档 | wetland_book | `src/waterlot/wetland_book/service.py` `src/waterlot/wetland_book/contracts.py` | `tests/test_wetland_book.py` |
+| M9 | 当天进度回传、早晚班与重排裁决 | day_dispatch | `src/waterlot/day_dispatch/replan.py` `src/waterlot/day_dispatch/progress.py` `src/waterlot/day_dispatch/shifts.py` | `tests/test_day_dispatch.py` |
 
 ## 边界复核
 
@@ -31,3 +32,7 @@
 | TRAP-19 | 裁决顺序随输入排序变化 | `src/waterlot/harvest_slots/service.py` | `tests/test_harvest_slots.py::test_trap_19_priority_is_order_independent` |
 | TRAP-23 | 隔离窗边界被重复归档 | `src/waterlot/ranger_cutoffs/service.py` | `tests/test_ranger_cutoffs.py::test_trap_23_embargo_membership_is_half_open` |
 | TRAP-26 | 旧版本覆盖签发 | `src/waterlot/wetland_book/service.py` | `tests/test_wetland_book.py::test_trap_26_stale_version_preserves_signed_document` |
+| TRAP-61 | 同份回传重试重复占车 | `src/waterlot/day_dispatch/progress.py` | `tests/test_day_dispatch.py::test_duplicate_receipt_replays_without_double_booking` |
+| TRAP-62 | 新修订回退已开工工位与完成量 | `src/waterlot/day_dispatch/progress.py` | `tests/test_day_dispatch.py::test_completed_tonnes_and_started_flag_never_regress` |
+| TRAP-63 | 重排失败覆盖上一版排期 | `src/waterlot/day_dispatch/replan.py` | `tests/test_day_dispatch.py::test_failed_replan_archives_candidate_but_keeps_last_version` |
+| TRAP-64 | 已签发未开工班次被静默挤掉 | `src/waterlot/day_dispatch/replan.py` | `tests/test_day_dispatch.py::test_started_ticket_is_protected_and_wins_a_vehicle` |

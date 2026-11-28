@@ -7,6 +7,7 @@ from .reed_survey.service import import_reed_plots
 from .wetland_book.export import export_harvest_round_csv
 from .wetland_book.service import ranger_book_history, sign_harvest_round
 from .wetland_book.storage import RangerBook
+from .day_dispatch import DispatchLedger, ProgressReceipt
 from .settings import DEFAULT_BUDGET, TITLE
 from .workflow import HarvestRoundDesk
 
@@ -32,6 +33,19 @@ def build_parser():
     issue.add_argument('--expect', type=int, required=True)
     issue.add_argument('--document', required=True)
     issue.add_argument('--operator', required=True)
+    day_base = commands.add_parser('day-baseline', help='预览模型预计量与早晚两班')
+    day_base.add_argument('--budget', type=int, default=DEFAULT_BUDGET)
+    day_receipt = commands.add_parser('day-receipt', help='登记一份现场进度回传')
+    day_receipt.add_argument('--receipt-id', required=True)
+    day_receipt.add_argument('--key', required=True)
+    day_receipt.add_argument('--at', required=True)
+    day_receipt.add_argument('--cleared', type=float, required=True)
+    day_receipt.add_argument('--started', action='store_true')
+    day_receipt.add_argument('--operator', required=True)
+    day_replan = commands.add_parser('day-replan', help='按真实余量重算并裁决重排')
+    day_replan.add_argument('--budget', type=int, default=DEFAULT_BUDGET)
+    day_replan.add_argument('--allow-signed-demotion', action='store_true')
+    commands.add_parser('day-progress', help='回读进度台账与当前生效排期')
     return parser
 
 
@@ -64,7 +78,21 @@ def run(args):
         return result
     if args.task == 'plan':
         return present_plan(harvest_round_desk, args)
+    if args.task == 'day-baseline':
+        return harvest_round_desk.day_baseline(args.budget)
+    if args.task == 'day-receipt':
+        receipt = ProgressReceipt(args.receipt_id, args.key, args.at, args.cleared, args.started, args.operator)
+        return harvest_round_desk.accept_day_receipt(DispatchLedger(_dispatch_state(args.state)), receipt)
+    if args.task == 'day-replan':
+        return harvest_round_desk.day_replan(DispatchLedger(_dispatch_state(args.state)), args.budget,
+                                             allow_signed_demotion=args.allow_signed_demotion)
+    if args.task == 'day-progress':
+        return harvest_round_desk.day_progress(DispatchLedger(_dispatch_state(args.state)))
     return sign_harvest_round(RangerBook(args.state), harvest_round_desk.harvest_round(args.budget), args.document, args.expect, args.operator)
+
+
+def _dispatch_state(register_path):
+    return register_path.parent / 'dispatch.sqlite3'
 
 
 def main():

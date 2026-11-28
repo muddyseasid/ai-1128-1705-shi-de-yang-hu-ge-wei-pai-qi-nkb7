@@ -12,7 +12,10 @@ from waterlot.settings import DEFAULT_BUDGET
 
 @pytest.fixture
 def client(harvest_round_desk, tmp_path):
-    return TestClient(create_app(harvest_round_desk, RangerBook(tmp_path / 'integration.sqlite3')))
+    from waterlot.day_dispatch import DispatchLedger
+    return TestClient(create_app(harvest_round_desk,
+                                 RangerBook(tmp_path / 'integration.sqlite3'),
+                                 DispatchLedger(tmp_path / 'dispatch.sqlite3')))
 
 
 def test_health_and_model_backcheck(client, harvest_round_desk):
@@ -143,3 +146,53 @@ def test_native_evidence_survives_export_and_immutable_release(client):
     assert client.post('/api/releases', json=request).status_code == 200
     issued = client.get('/api/releases/1').json()['plan']['rows']
     assert next(row for row in issued if row['key'] == scheduled['key'])['operational_evidence'] == proof
+
+
+def test_day_dispatch_baseline_shifts_and_progress_readback(client):
+    baseline = client.get('/api/day/baseline').json()
+    scheduled = [row for row in baseline['rows'] if row['status'] == 'scheduled']
+    assert scheduled and baseline['shifts']['early']['keys']
+    assert set(baseline['shifts']['early']['keys']).isdisjoint(baseline['shifts']['late']['keys'])
+    progress = client.get('/api/day/progress').json()
+    assert progress['generation'] == 0 and progress['progress'] == []
+    assert client.get('/api/day/schedules/99').status_code == 404
+
+
+def test_day_receipt_replay_is_idempotent_and_replan_reads_back(client):
+    baseline = client.get('/api/day/baseline').json()
+    key = next(row['key'] for row in baseline['rows'] if row['status'] == 'scheduled')
+    payload = {'receipt_id': 'http-1', 'key': key, 'reported_at': '2026-10-15T13:00:00+00:00',
+               'cleared_tonnes': 0.75, 'started': True, 'operator': '接口值班员'}
+    first = client.post('/api/day/receipts', json=payload)
+    assert first.status_code == 200 and first.json()['replay'] is False
+    retry = client.post('/api/day/receipts', json=payload)
+    assert retry.status_code == 200 and retry.json()['replay'] is True
+    progress = client.get('/api/day/progress').json()
+    assert len(progress['progress']) == 1 and progress['progress'][0]['updates'] == 1
+
+    verdict = client.post('/api/day/replan', json={'budget': baseline['budget']})
+    assert verdict.status_code == 200
+    body = verdict.json()
+    assert body['applied'] is True and body['generation'] >= 1
+    readback = client.get(f"/api/day/schedules/{body['generation']}").json()
+    assert readback['applied'] is True
+    assert readback['plan']['rows'] == body['current']['rows']
+    # 签发与导出回读同一排期：天调度基线与 /api/plan 同源。
+    plan_keys = {row['key'] for row in client.get('/api/plan').json()['plan']['rows']}
+    assert {row['key'] for row in baseline['rows']} == plan_keys
+
+
+def test_day_receipt_validation_and_failed_replan_conflict(client):
+    baseline = client.get('/api/day/baseline').json()
+    bad = client.post('/api/day/receipts', json={
+        'receipt_id': 'bad', 'key': 'NO-SUCH', 'reported_at': '2026-10-15T13:00:00+00:00',
+        'cleared_tonnes': 1, 'started': False, 'operator': 'x'})
+    assert bad.status_code == 422
+    queued = next(row['key'] for row in baseline['rows'] if row['status'] == 'queued')
+    client.post('/api/day/receipts', json={
+        'receipt_id': 'kick', 'key': queued, 'reported_at': '2026-10-15T13:00:00+00:00',
+        'cleared_tonnes': 0.2, 'started': True, 'operator': '现场'})
+    rejected = client.post('/api/day/replan', json={'budget': baseline['budget']})
+    assert rejected.status_code == 200
+    assert rejected.json()['applied'] is False
+    assert rejected.json()['reason'] == 'signed_shift_must_hold'

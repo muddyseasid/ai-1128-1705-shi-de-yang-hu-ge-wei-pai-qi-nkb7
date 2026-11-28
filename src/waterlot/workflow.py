@@ -105,3 +105,29 @@ class HarvestRoundDesk:
         from .harvest_slots.service import scenario
         harvest_round_candidates = [propose_harvest_round_line(row, self.forecasts[key], self.ranger_amendment_window.ranger_amendment_frozen_at) for key, row in self.active_reed_plots.items()]
         return scenario(harvest_round_candidates, self.harvest_round_capacity(before), self.harvest_round_capacity(after))
+
+    # ---- 当天进度回传与早晚班重排 ----
+
+    def day_baseline(self, budget=DEFAULT_BUDGET):
+        from .day_dispatch.baseline import baseline_sheet
+        return baseline_sheet(self, budget)
+
+    def day_progress(self, ledger):
+        from .day_dispatch.baseline import load_last_applied
+        return {
+            'progress': [item.present() for item in ledger.all_progress()],
+            'current_schedule': load_last_applied(ledger),
+            'generation': ledger.current_generation(),
+        }
+
+    def accept_day_receipt(self, ledger, receipt):
+        from .day_dispatch.progress import accept_progress_receipt
+        return accept_progress_receipt(ledger, receipt, set(self.active_reed_plots))
+
+    def day_replan(self, ledger, budget=DEFAULT_BUDGET, *, allow_signed_demotion=False):
+        from .day_dispatch.baseline import load_last_applied
+        from .day_dispatch.replan import arbitrate_replan
+        previous = load_last_applied(ledger) or self.day_baseline(budget)
+        verdict = arbitrate_replan(self, ledger, budget, previous,
+                                   allow_signed_demotion=allow_signed_demotion)
+        return verdict.present()
