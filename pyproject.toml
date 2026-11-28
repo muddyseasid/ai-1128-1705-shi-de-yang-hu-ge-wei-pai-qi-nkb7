@@ -1,0 +1,10 @@
+[project]
+name = "waterlot"
+version = "1.0.0"
+description = "湿地养护割苇排期"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
